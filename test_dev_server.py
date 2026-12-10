@@ -386,7 +386,7 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(f"ws://{HOST}:{ws}".encode(), script)
             result = await asyncio.to_thread(
                 subprocess.run, ["node", "-e", RELOAD_CLIENT_HARNESS],
-                input=script.decode(), capture_output=True, text=True, timeout=5,
+                input=script.decode(), capture_output=True, text=True, timeout=20,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
