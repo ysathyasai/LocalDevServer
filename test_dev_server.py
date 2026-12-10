@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from websockets.asyncio.client import connect
 
-from dev_server import HOST, reload_script_url, running_server, watched_snapshot
+from dev_server import HOST, main, reload_script_url, running_server, watched_snapshot
 
 
 def request(port, method, path):
@@ -279,6 +279,11 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 code, stdout, stderr = await invoke("--watch-extension", invalid)
                 self.assertEqual((code, stdout), (2, b""))
                 self.assertIn(b"file suffix", stderr)
+        for invalid in ("0", "-1", "nan", "inf", "61", "fast"):
+            with self.subTest(invalid=invalid):
+                code, stdout, stderr = await invoke("--watch-interval", invalid)
+                self.assertEqual((code, stdout), (2, b""))
+                self.assertIn(b"0.1 to 60 seconds", stderr)
         with TemporaryDirectory() as directory:
             missing = str(Path(directory) / "missing")
             code, stdout, stderr = await invoke("--directory", missing)
@@ -420,6 +425,24 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(ws)
                     _, _, body = await asyncio.to_thread(request, http, "GET", "/")
                     self.assertEqual(body, page)
+
+    async def test_watch_interval_cli_reaches_server_startup(self):
+        class StartupReached(Exception):
+            pass
+
+        with TemporaryDirectory() as directory:
+            for options, interval, reload_enabled in (
+                ([], 1.0, True),
+                (["--watch-interval", "0.25"], 0.25, True),
+                (["--watch-interval", "15", "--no-reload"], 15.0, False),
+            ):
+                with self.subTest(options=options):
+                    with patch("dev_server.running_server", side_effect=StartupReached) as startup:
+                        with self.assertRaises(StartupReached):
+                            await asyncio.to_thread(main, ["--directory", directory, *options])
+                        startup.assert_called_once()
+                        self.assertEqual(startup.call_args.kwargs["interval"], interval)
+                        self.assertEqual(startup.call_args.kwargs["reload_enabled"], reload_enabled)
 
 
 if __name__ == "__main__":

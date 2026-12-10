@@ -36,9 +36,13 @@ Extensions are case-insensitive, the leading dot is optional, and these options 
 
 The reload client is a same-origin JavaScript resource. LocalDevServer reserves its exact `/__localdevserver__/reload.js?port=...` URL, without writing it to disk. If the page has a Content Security Policy, the browser still enforces it, including any restrictions on WebSocket connections.
 
+### Adjust reload polling
+
+The watcher scans once per second by default. Use `--watch-interval 0.25` for more frequent scans or `--watch-interval 5` for fewer. The accepted range is 0.1 to 60 seconds. This is the time between scans, not a promise of a particular refresh speed.
+
 ### Static preview without live reload
 
-Use `--no-reload` to serve the original page bytes without injecting a script, starting the watcher, or opening a WebSocket listener. Only the HTTP port is used in this mode; `--reload-port` and `--watch-extension` have no effect.
+Use `--no-reload` to serve the original page bytes without injecting a script, starting the watcher, or opening a WebSocket listener. Only the HTTP port is used in this mode; `--reload-port`, `--watch-extension` and `--watch-interval` have no effect.
 
 ## Tests
 

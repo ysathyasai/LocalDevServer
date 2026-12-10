@@ -17,6 +17,7 @@ from websockets.asyncio.server import broadcast, serve
 HOST = "127.0.0.1"
 PORT = 8000
 RELOAD_PORT = 8765
+DEFAULT_WATCH_INTERVAL = 1.0
 HTML_EXTENSIONS = {".html", ".htm"}
 WATCHED_EXTENSIONS = HTML_EXTENSIONS | {".css", ".js", ".mjs"}
 IGNORED_WATCH_DIRECTORIES = {".git", "node_modules", ".venv", "__pycache__"}
@@ -167,7 +168,7 @@ async def running_http(directory, http_port, reload_port):
 
 
 @asynccontextmanager
-async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, interval=1.0,
+async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, interval=DEFAULT_WATCH_INTERVAL,
                          extensions=WATCHED_EXTENSIONS, reload_enabled=True):
     if not reload_enabled:
         async with running_http(directory, http_port, None) as actual_http_port:
@@ -205,9 +206,21 @@ def watch_extension(value):
     return "." + suffix
 
 
-async def run(directory, http_port, reload_port, extensions, reload_enabled):
+def watch_interval_seconds(value):
+    error = "watch interval must be a number from 0.1 to 60 seconds"
+    try:
+        seconds = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(error) from exc
+    if not 0.1 <= seconds <= 60:
+        raise argparse.ArgumentTypeError(error)
+    return seconds
+
+
+async def run(directory, http_port, reload_port, extensions, reload_enabled, interval):
     async with running_server(directory, http_port=http_port, reload_port=reload_port,
-                              extensions=extensions, reload_enabled=reload_enabled) as (http, reload):
+                              extensions=extensions, reload_enabled=reload_enabled,
+                              interval=interval) as (http, reload):
         print(f"Serving at http://{HOST}:{http}", flush=True)
         if reload is None:
             print("Reload disabled.", flush=True)
@@ -228,12 +241,15 @@ def main(argv=None):
                         help="also watch the given file suffix (repeatable)")
     parser.add_argument("--no-reload", action="store_true",
                         help="serve original files without a reload script or WebSocket port")
+    parser.add_argument("--watch-interval", type=watch_interval_seconds, default=DEFAULT_WATCH_INTERVAL,
+                        help="seconds between reload scans (default: 1; range: 0.1 to 60)")
     args = parser.parse_args(argv)
     if not args.directory.is_dir():
         parser.error("--directory must name an existing directory")
     try:
         asyncio.run(run(args.directory.resolve(), args.port, args.reload_port,
-                        WATCHED_EXTENSIONS | set(args.watch_extension), not args.no_reload))
+                        WATCHED_EXTENSIONS | set(args.watch_extension), not args.no_reload,
+                        args.watch_interval))
     except KeyboardInterrupt:
         print("\nServer stopped.")
     except OSError as exc:
