@@ -38,4 +38,6 @@ Extensions are case-insensitive, the leading dot is optional, and these options 
 
 From the repository, run `python -m unittest -v`. The test uses temporary files, real loopback HTTP and WebSocket connections, and automatically assigned ports. With Node.js installed, it also checks the JavaScript sent by the server using simulated socket and timer events.
 
+The Linux CI job also opens a temporary project in headless Chrome and checks that editing a JavaScript module and stylesheet updates the page without a manual refresh. To run it locally with Chrome already installed, install `playwright==1.62.0` in your test environment and run `python test_browser_reload.py`.
+
 MIT licensed. Original project by Adithya.
