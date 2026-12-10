@@ -11,8 +11,6 @@ from pathlib import Path
 import threading
 from urllib.parse import quote, urlsplit
 
-from websockets.asyncio.server import broadcast, serve
-
 
 HOST = "127.0.0.1"
 PORT = 8000
@@ -21,6 +19,10 @@ DEFAULT_WATCH_INTERVAL = 1.0
 HTML_EXTENSIONS = {".html", ".htm"}
 WATCHED_EXTENSIONS = HTML_EXTENSIONS | {".css", ".js", ".mjs"}
 IGNORED_WATCH_DIRECTORIES = {".git", "node_modules", ".venv", "__pycache__"}
+
+
+class ReloadDependencyError(RuntimeError):
+    pass
 
 
 def reload_script_url(port):
@@ -216,6 +218,16 @@ async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, 
             yield actual_http_port, None
         return
 
+    try:
+        from websockets.asyncio.server import broadcast, serve
+    except ModuleNotFoundError as exc:
+        if exc.name != "websockets":
+            raise
+        raise ReloadDependencyError(
+            "Live reload needs websockets. Install it with 'python -m pip install -r requirements.txt' "
+            "from LocalDevServer, or use --no-reload."
+        ) from exc
+
     initial = await asyncio.to_thread(watched_snapshot, directory, extensions)
     async with AsyncExitStack() as listeners:
         try:
@@ -297,7 +309,7 @@ def main(argv=None):
                         args.watch_interval))
     except KeyboardInterrupt:
         print("\nServer stopped.")
-    except OSError as exc:
+    except (OSError, ReloadDependencyError) as exc:
         parser.exit(1, f"Could not start LocalDevServer: {exc}\n")
 
 

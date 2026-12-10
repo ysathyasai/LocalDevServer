@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 from websockets.asyncio.client import connect
 
-import dev_server
+from websockets.asyncio.server import serve
+
 from dev_server import HOST, main, reload_script_url, running_server, watched_snapshot
 
 
@@ -37,9 +38,10 @@ SCRIPT = Path(__file__).with_name("dev_server.py").resolve()
 
 
 @asynccontextmanager
-async def run_preview(root, cwd, *options, expect_reload=True):
+async def run_preview(root, cwd, *options, expect_reload=True, python_options=()):
     process = await asyncio.create_subprocess_exec(
-        sys.executable, str(SCRIPT), "--directory", str(root), "--port", "0", "--reload-port", "0", *options,
+        sys.executable, *python_options, str(SCRIPT), "--directory", str(root), "--port", "0", "--reload-port", "0",
+        *options,
         cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
@@ -305,11 +307,10 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_http_startup_failure_closes_the_reload_listener(self):
         started = []
-        real_serve = dev_server.serve
 
         @asynccontextmanager
         async def capture_server(*args):
-            async with real_serve(*args) as server:
+            async with serve(*args) as server:
                 started.append(server)
                 yield server
 
@@ -318,7 +319,7 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             occupied.bind((HOST, 0))
             occupied.listen()
-            with patch.object(dev_server, "serve", side_effect=capture_server):
+            with patch("websockets.asyncio.server.serve", side_effect=capture_server):
                 with self.assertRaisesRegex(OSError, "HTTP listener"):
                     async with running_server(Path(directory), http_port=occupied.getsockname()[1],
                                               reload_port=0):
@@ -475,6 +476,28 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
                     status, _, data = await asyncio.to_thread(request, port, "GET", "/fixture.mjs")
                     self.assertEqual((status, data), (200, content))
+
+    async def test_static_cli_without_third_party_dependencies(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = b"<!doctype html><main>Standard library preview</main>"
+            (root / "index.html").write_bytes(page)
+            async with run_preview(root, root, "--no-reload", expect_reload=False,
+                                   python_options=("-I", "-S")) as (port, ws):
+                self.assertIsNone(ws)
+                status, _, body = await asyncio.to_thread(request, port, "GET", "/")
+                self.assertEqual((status, body), (200, page))
+
+            result = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, "-I", "-S", str(SCRIPT), "--directory", str(root), "--port", "0",
+                 "--reload-port", "0"],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
+            self.assertIn("python -m pip install -r requirements.txt", result.stderr)
+            self.assertIn("--no-reload", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
 
     async def test_static_preview_serves_original_bytes_and_skips_reload_work(self):
         with TemporaryDirectory() as directory, socket.socket() as reserved:
