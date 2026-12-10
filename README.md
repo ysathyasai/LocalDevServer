@@ -16,7 +16,7 @@ Run the script **from the folder you want to serve**:
 python /path/to/LocalDevServer/dev_server.py
 ```
 
-Open http://127.0.0.1:8000 and create, edit or remove a watched project file. The browser reload connection uses port 8765. An open page retries the connection after a server restart if the reload port stays the same. Stop the server with Ctrl+C. The server does not modify any project files.
+Open http://127.0.0.1:8000 and create, edit or remove a watched project file. The browser reload connection uses port 8765. An open page retries the connection after a server restart if the reload port stays the same. Stop the server with Ctrl+C. The server does not modify any project files. The reload watcher skips `.git`, `node_modules`, `.venv` and `__pycache__` directories, including nested copies. This only affects what triggers reload; ordinary HTTP file serving is unchanged.
 
 ### Choose a project or ports
 
