@@ -58,15 +58,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                          if os.path.isfile(os.path.join(path, name))), path)
         if os.path.splitext(path)[1].lower() not in HTML_EXTENSIONS:
             return super().send_head()
+        injection = f'\n<script src="{reload_script_url(self.reload_port)}"></script>\n'.encode("ascii")
+        head_only = self.command == "HEAD"
         try:
             with open(path, "rb") as source:
-                content = source.read()
+                if head_only:
+                    length = os.fstat(source.fileno()).st_size + len(injection)
+                else:
+                    content = source.read()
         except OSError:
             self.send_error(HTTPStatus.NOT_FOUND, "File not found")
             return None
 
-        content += f'\n<script src="{reload_script_url(self.reload_port)}"></script>\n'.encode("ascii")
-        return self.send_bytes(content, "text/html")
+        if head_only:
+            self.send_content_headers(length, "text/html")
+            return None
+        return self.send_bytes(content + injection, "text/html")
 
     def reload_client(self):
         return f"""
@@ -149,11 +156,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 }})();
 """.encode("ascii")
 
-    def send_bytes(self, content, content_type):
+    def send_content_headers(self, length, content_type):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-type", content_type)
-        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Content-Length", str(length))
         self.end_headers()
+
+    def send_bytes(self, content, content_type):
+        self.send_content_headers(len(content), content_type)
         return io.BytesIO(content)
 
 
