@@ -24,7 +24,7 @@ Open http://127.0.0.1:8000 and create, edit or remove a watched project file. Th
 python /path/to/LocalDevServer/dev_server.py --directory "/path/to/my site" --port 8081 --reload-port 8766
 ```
 
-Leave the options out to keep the current directory and ports 8000/8765. Pass `0` to either port option to let the OS select an available port, then open the printed HTTP address. Both listeners remain on `127.0.0.1`.
+Leave the options out to keep the current directory and ports 8000/8765. Pass `0` to either port option to let the OS select an available port, then open the printed HTTP address. Both listeners remain on `127.0.0.1`. If a listener cannot start, the error names its address and the option to change: `--port` for HTTP or `--reload-port` for live reload.
 
 ### Watch additional file types
 

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from websockets.asyncio.client import connect
 
+import dev_server
 from dev_server import HOST, main, reload_script_url, running_server, watched_snapshot
 
 
@@ -249,6 +250,52 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 with socket.socket() as connection:
                     connection.settimeout(1)
                     self.assertNotEqual(connection.connect_ex((HOST, port)), 0)
+
+    async def test_cli_identifies_which_port_is_unavailable(self):
+        with TemporaryDirectory() as directory, socket.socket() as occupied:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            occupied.bind((HOST, 0))
+            occupied.listen()
+            port = occupied.getsockname()[1]
+            for http, reload, extra, listener, option in (
+                (port, 0, (), "HTTP", "--port"),
+                (0, port, (), "WebSocket reload", "--reload-port"),
+                (port, 0, ("--no-reload",), "HTTP", "--port"),
+            ):
+                with self.subTest(listener=listener, extra=extra):
+                    result = await asyncio.to_thread(
+                        subprocess.run,
+                        [sys.executable, str(SCRIPT), "--directory", directory, "--port", str(http),
+                         "--reload-port", str(reload), *extra],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual((result.returncode, result.stdout), (1, ""))
+                    self.assertIn(f"{listener} listener at {HOST}:{port} ({option})", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
+    async def test_http_startup_failure_closes_the_reload_listener(self):
+        started = []
+        real_serve = dev_server.serve
+
+        @asynccontextmanager
+        async def capture_server(*args):
+            async with real_serve(*args) as server:
+                started.append(server)
+                yield server
+
+        with TemporaryDirectory() as directory, socket.socket() as occupied:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            occupied.bind((HOST, 0))
+            occupied.listen()
+            with patch.object(dev_server, "serve", side_effect=capture_server):
+                with self.assertRaisesRegex(OSError, "HTTP listener"):
+                    async with running_server(Path(directory), http_port=occupied.getsockname()[1],
+                                              reload_port=0):
+                        self.fail("HTTP startup should not succeed")
+            self.assertEqual(len(started), 1)
+            self.assertFalse(started[0].sockets)
 
     async def test_cli_help_and_validation_do_not_start_listeners(self):
         async def invoke(*arguments):

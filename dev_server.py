@@ -1,7 +1,7 @@
 """Serve a local project folder and reload browser tabs when watched files change."""
 import argparse
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from http import HTTPStatus
 import http.server
@@ -194,7 +194,11 @@ async def welcome_reload_client(connection):
 @asynccontextmanager
 async def running_http(directory, http_port, reload_port):
     handler = partial(Handler, directory=directory, reload_port=reload_port)
-    with http.server.ThreadingHTTPServer((HOST, http_port), handler) as httpd:
+    try:
+        httpd = http.server.ThreadingHTTPServer((HOST, http_port), handler)
+    except OSError as exc:
+        raise OSError(f"HTTP listener at {HOST}:{http_port} (--port): {exc}") from exc
+    with httpd:
         thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.1})
         thread.start()
         try:
@@ -213,7 +217,11 @@ async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, 
         return
 
     initial = await asyncio.to_thread(watched_snapshot, directory, extensions)
-    async with serve(welcome_reload_client, HOST, reload_port) as socket_server:
+    async with AsyncExitStack() as listeners:
+        try:
+            socket_server = await listeners.enter_async_context(serve(welcome_reload_client, HOST, reload_port))
+        except OSError as exc:
+            raise OSError(f"WebSocket reload listener at {HOST}:{reload_port} (--reload-port): {exc}") from exc
         actual_reload_port = socket_server.sockets[0].getsockname()[1]
         async with running_http(directory, http_port, actual_reload_port) as actual_http_port:
             watcher = asyncio.create_task(watch_files(
