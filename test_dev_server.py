@@ -12,7 +12,7 @@ import unittest
 
 from websockets.asyncio.client import connect
 
-from dev_server import HOST, running_server, watched_snapshot
+from dev_server import HOST, reload_script_url, running_server, watched_snapshot
 
 
 def request(port, method, path):
@@ -134,7 +134,7 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 status, headers, body = await asyncio.to_thread(request, port, "GET", "/")
                 self.assertEqual(status, 200)
                 self.assertIn(original.encode(), body)
-                self.assertIn(f"ws://{HOST}:{reload_port}".encode(), body)
+                self.assertIn(f'src="{reload_script_url(reload_port)}"'.encode(), body)
                 self.assertEqual(int(headers["Content-Length"]), len(body))
                 self.assertIn("no-store", headers["Cache-Control"])
                 code, head, empty = await asyncio.to_thread(request, port, "HEAD", "/index.html")
@@ -201,7 +201,7 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
             (root / "nested").mkdir()
             (root / "nested" / "index.htm").write_bytes(original)
             async with running_server(root, http_port=0, reload_port=0, interval=0.02) as (port, ws):
-                address = f"ws://{HOST}:{ws}".encode()
+                address = f'src="{reload_script_url(ws)}"'.encode()
                 for path in ("/", "/index.htm", "/nested/"):
                     with self.subTest(path=path):
                         status, headers, body = await asyncio.to_thread(request, port, "GET", path)
@@ -235,7 +235,7 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                         status, _, body = await asyncio.to_thread(request, http_port, "GET", "/")
                         self.assertEqual(status, 200)
                         self.assertIn(label, body)
-                        self.assertIn(f"ws://{HOST}:{ws_port}".encode(), body)
+                        self.assertIn(f'src="{reload_script_url(ws_port)}"'.encode(), body)
                     async with connect(f"ws://{HOST}:{first_ws}") as first:
                         async with connect(f"ws://{HOST}:{second_ws}") as second:
                             rewrite(first_page, "<main>updated first fixture</main>")
@@ -288,10 +288,19 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "index.html").write_text("<main>reload fixture</main>", encoding="utf-8")
-            async with running_server(root, http_port=0, reload_port=0) as (port, _):
+            async with running_server(root, http_port=0, reload_port=0) as (port, ws):
                 status, _, body = await asyncio.to_thread(request, port, "GET", "/")
+                route = reload_script_url(ws)
                 self.assertEqual(status, 200)
-            script = body.split(b"<script>", 1)[1].split(b"</script>", 1)[0]
+                self.assertIn(f'src="{route}"'.encode(), body)
+                code, headers, script = await asyncio.to_thread(request, port, "GET", route)
+                head_code, head, empty = await asyncio.to_thread(request, port, "HEAD", route)
+                self.assertEqual((code, head_code, empty), (200, 200, b""))
+                self.assertEqual(headers["Content-type"], "text/javascript")
+                self.assertEqual(int(headers["Content-Length"]), len(script))
+                self.assertEqual(head["Content-Length"], headers["Content-Length"])
+                self.assertNotIn(b"<script", script)
+                self.assertIn(f"ws://{HOST}:{ws}".encode(), script)
             result = await asyncio.to_thread(
                 subprocess.run, ["node", "-e", RELOAD_CLIENT_HARNESS],
                 input=script.decode(), capture_output=True, text=True, timeout=5,

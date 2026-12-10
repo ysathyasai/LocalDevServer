@@ -22,6 +22,10 @@ WATCHED_EXTENSIONS = HTML_EXTENSIONS | {".css", ".js", ".mjs"}
 IGNORED_WATCH_DIRECTORIES = {".git", "node_modules", ".venv", "__pycache__"}
 
 
+def reload_script_url(port):
+    return f"/__localdevserver__/reload.js?port={port}"
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     # System MIME databases disagree about .mjs (e.g. text/plain on Windows).
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript"}
@@ -37,6 +41,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def send_head(self):
+        if self.path == reload_script_url(self.reload_port):
+            return self.send_bytes(self.reload_client(), "text/javascript")
+
         path = self.translate_path(self.path)
         if os.path.isdir(path):
             if not urlsplit(self.path).path.endswith("/"):
@@ -52,8 +59,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND, "File not found")
             return None
 
-        content += f"""
-<script>
+        content += f'\n<script src="{reload_script_url(self.reload_port)}"></script>\n'.encode("ascii")
+        return self.send_bytes(content, self.guess_type(path))
+
+    def reload_client(self):
+        return f"""
 (() => {{
     const initialDelay = 250;
     const maxDelay = 4000;
@@ -100,10 +110,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     }});
     connect();
 }})();
-</script>
 """.encode("ascii")
+
+    def send_bytes(self, content, content_type):
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-type", self.guess_type(path))
+        self.send_header("Content-type", content_type)
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         return io.BytesIO(content)

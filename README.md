@@ -34,6 +34,8 @@ python /path/to/LocalDevServer/dev_server.py --watch-extension .json --watch-ext
 
 Extensions are case-insensitive, the leading dot is optional, and these options add to the defaults. They do not change which static files HTTP can serve or cause the watcher to enter excluded tooling folders.
 
+The reload client is a same-origin JavaScript resource. LocalDevServer reserves its exact `/__localdevserver__/reload.js?port=...` URL, without writing it to disk. If the page has a Content Security Policy, the browser still enforces it, including any restrictions on WebSocket connections.
+
 ## Tests
 
 From the repository, run `python -m unittest -v`. The test uses temporary files, real loopback HTTP and WebSocket connections, and automatically assigned ports. With Node.js installed, it also checks the JavaScript sent by the server using simulated socket and timer events.
