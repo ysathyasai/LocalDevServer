@@ -55,3 +55,5 @@ From the repository, run `python -m unittest -v`. The test uses temporary files,
 The Linux CI job also opens a temporary project in headless Chrome and checks that editing a JavaScript module and stylesheet updates the page without a manual refresh. To run it locally with Chrome already installed, install `playwright==1.62.0` in your test environment and run `python test_browser_reload.py`.
 
 MIT licensed. Original project by Adithya.
+
+GitHub Actions runs the loopback suite on Python 3.11 (Linux) and 3.12 (Linux and Windows). The Linux 3.12 job also runs the Chrome integration checks.
