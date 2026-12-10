@@ -92,7 +92,7 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
             async with running_server(root, http_port=0, reload_port=0, interval=0.02) as (port, ws):
                 status, headers, body = await asyncio.to_thread(request, port, "GET", "/fixture.mjs")
                 self.assertEqual((status, body), (200, b"export const message = 'before';"))
-                self.assertIn(headers["Content-type"].split(";")[0], ("text/javascript", "application/javascript"))
+                self.assertEqual(headers["Content-type"], "text/javascript")
                 async with connect(f"ws://{HOST}:{ws}") as client:
                     rewrite(module, "export const message = 'after';")
                     self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
