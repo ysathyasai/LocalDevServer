@@ -35,9 +35,9 @@ SCRIPT = Path(__file__).with_name("dev_server.py").resolve()
 
 
 @asynccontextmanager
-async def run_preview(root, cwd):
+async def run_preview(root, cwd, *options):
     process = await asyncio.create_subprocess_exec(
-        sys.executable, str(SCRIPT), "--directory", str(root), "--port", "0", "--reload-port", "0",
+        sys.executable, str(SCRIPT), "--directory", str(root), "--port", "0", "--reload-port", "0", *options,
         cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
@@ -272,6 +272,11 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 code, stdout, stderr = await invoke(*args)
                 self.assertEqual((code, stdout), (2, b""))
                 self.assertIn(message, stderr)
+        for invalid in ("*.json", "nested/data.json", "."):
+            with self.subTest(invalid=invalid):
+                code, stdout, stderr = await invoke("--watch-extension", invalid)
+                self.assertEqual((code, stdout), (2, b""))
+                self.assertIn(b"file suffix", stderr)
         with TemporaryDirectory() as directory:
             missing = str(Path(directory) / "missing")
             code, stdout, stderr = await invoke("--directory", missing)
@@ -322,6 +327,33 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((status, body), (200, b"const fixture = 2;"))
                     rewrite(app, "export const fixture = 2;")
                     self.assertEqual(await asyncio.wait_for(client.recv(), 2), "reload")
+
+    async def test_cli_adds_watch_extensions_for_only_that_preview(self):
+        with TemporaryDirectory() as directory:
+            parent = Path(directory)
+            default, custom = parent / "default", parent / "custom"
+            for root in (default, custom):
+                root.mkdir()
+                (root / "data.json").write_text('{"value":1}', encoding="utf-8")
+                (root / "diagram.SVG").write_text("<svg/>", encoding="utf-8")
+                (root / "index.html").write_text("<main>unchanged</main>", encoding="utf-8")
+            async with run_preview(default, parent) as (default_http, default_ws):
+                async with run_preview(custom, parent, "--watch-extension", ".JSON",
+                                       "--watch-extension", "svg") as (custom_http, custom_ws):
+                    for port in (default_http, custom_http):
+                        status, _, body = await asyncio.to_thread(request, port, "GET", "/data.json")
+                        self.assertEqual((status, body), (200, b'{"value":1}'))
+                    async with connect(f"ws://{HOST}:{default_ws}") as default_client:
+                        async with connect(f"ws://{HOST}:{custom_ws}") as custom_client:
+                            rewrite(default / "data.json", '{"value":2}')
+                            rewrite(custom / "data.json", '{"value":2}')
+                            self.assertEqual(await asyncio.wait_for(custom_client.recv(), 4), "reload")
+                            with self.assertRaises(TimeoutError):
+                                await asyncio.wait_for(default_client.recv(), 0.2)
+                            rewrite(custom / "diagram.SVG", "<svg><title>Updated</title></svg>")
+                            self.assertEqual(await asyncio.wait_for(custom_client.recv(), 4), "reload")
+                            rewrite(custom / "index.html", "<main>changed</main>")
+                            self.assertEqual(await asyncio.wait_for(custom_client.recv(), 4), "reload")
 
 
 if __name__ == "__main__":
