@@ -109,14 +109,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return io.BytesIO(content)
 
 
-def watched_mtimes(directory):
+def watched_mtimes(directory, extensions=WATCHED_EXTENSIONS):
     result = {}
     for root, subdirectories, files in os.walk(directory):
         # Prune tooling trees before os.walk descends into them.
         subdirectories[:] = [name for name in subdirectories
                              if name.lower() not in IGNORED_WATCH_DIRECTORIES]
         for file in files:
-            if os.path.splitext(file)[1] in WATCHED_EXTENSIONS:
+            if os.path.splitext(file)[1].lower() in extensions:
                 path = os.path.join(root, file)
                 try:
                     result[path] = os.stat(path).st_mtime_ns
@@ -125,10 +125,10 @@ def watched_mtimes(directory):
     return result
 
 
-async def watch_files(directory, previous, on_change, interval):
+async def watch_files(directory, previous, on_change, interval, extensions):
     while True:
         await asyncio.sleep(interval)
-        current = await asyncio.to_thread(watched_mtimes, directory)
+        current = await asyncio.to_thread(watched_mtimes, directory, extensions)
         if current != previous:
             on_change()
         previous = current
@@ -139,8 +139,9 @@ async def welcome_reload_client(connection):
 
 
 @asynccontextmanager
-async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, interval=1.0):
-    initial = await asyncio.to_thread(watched_mtimes, directory)
+async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, interval=1.0,
+                         extensions=WATCHED_EXTENSIONS):
+    initial = await asyncio.to_thread(watched_mtimes, directory, extensions)
     async with serve(welcome_reload_client, HOST, reload_port) as socket_server:
         actual_reload_port = socket_server.sockets[0].getsockname()[1]
         handler = partial(Handler, directory=directory, reload_port=actual_reload_port)
@@ -148,7 +149,7 @@ async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, 
             thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.1})
             thread.start()
             watcher = asyncio.create_task(watch_files(
-                directory, initial, lambda: broadcast(socket_server.connections, "reload"), interval,
+                directory, initial, lambda: broadcast(socket_server.connections, "reload"), interval, extensions,
             ))
             try:
                 yield httpd.server_port, actual_reload_port
@@ -169,8 +170,16 @@ def port_number(value):
     return number
 
 
-async def run(directory, http_port, reload_port):
-    async with running_server(directory, http_port=http_port, reload_port=reload_port) as (http, reload):
+def watch_extension(value):
+    suffix = value.removeprefix(".").lower()
+    if not suffix.isascii() or not suffix.isalnum():
+        raise argparse.ArgumentTypeError("watch extension must be a file suffix such as .json, not a path or glob")
+    return "." + suffix
+
+
+async def run(directory, http_port, reload_port, extensions):
+    async with running_server(directory, http_port=http_port, reload_port=reload_port,
+                              extensions=extensions) as (http, reload):
         print(f"Serving at http://{HOST}:{http}", flush=True)
         print(f"Reload at ws://{HOST}:{reload}", flush=True)
         await asyncio.Future()
@@ -184,11 +193,14 @@ def main(argv=None):
                         help=f"HTTP port (default: {PORT}; 0 chooses a free port)")
     parser.add_argument("--reload-port", type=port_number, default=RELOAD_PORT,
                         help=f"WebSocket reload port (default: {RELOAD_PORT}; 0 chooses a free port)")
+    parser.add_argument("--watch-extension", action="append", default=[], type=watch_extension,
+                        help="also watch the given file suffix (repeatable)")
     args = parser.parse_args(argv)
     if not args.directory.is_dir():
         parser.error("--directory must name an existing directory")
     try:
-        asyncio.run(run(args.directory.resolve(), args.port, args.reload_port))
+        asyncio.run(run(args.directory.resolve(), args.port, args.reload_port,
+                        WATCHED_EXTENSIONS | set(args.watch_extension)))
     except KeyboardInterrupt:
         print("\nServer stopped.")
     except OSError as exc:

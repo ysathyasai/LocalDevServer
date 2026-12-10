@@ -26,6 +26,14 @@ python /path/to/LocalDevServer/dev_server.py --directory "/path/to/my site" --po
 
 Leave the options out to keep the current directory and ports 8000/8765. Pass `0` to either port option to let the OS select an available port, then open the printed HTTP address. Both listeners remain on `127.0.0.1`.
 
+### Watch additional file types
+
+```sh
+python /path/to/LocalDevServer/dev_server.py --watch-extension .json --watch-extension svg
+```
+
+Extensions are case-insensitive, the leading dot is optional, and these options add to the defaults. They do not change which static files HTTP can serve or cause the watcher to enter excluded tooling folders.
+
 ## Tests
 
 From the repository, run `python -m unittest -v`. The test uses temporary files, real loopback HTTP and WebSocket connections, and automatically assigned ports. With Node.js installed, it also checks the JavaScript sent by the server using simulated socket and timer events.
