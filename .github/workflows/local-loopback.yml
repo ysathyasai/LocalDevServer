@@ -11,11 +11,24 @@ permissions:
 
 jobs:
   loopback:
+    name: ${{ matrix.name }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2022]
+        include:
+          - name: loopback (ubuntu-24.04)
+            runner: ubuntu-24.04
+            python: "3.12"
+            chrome: true
+          - name: loopback (windows-2022)
+            runner: windows-2022
+            python: "3.12"
+            chrome: false
+          - name: loopback (ubuntu-24.04, Python 3.11)
+            runner: ubuntu-24.04
+            python: "3.11"
+            chrome: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 6
     env:
@@ -33,7 +46,9 @@ jobs:
             /test_browser_reload.py
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
+      - name: Verify Python version
+        run: python -c "import sys; print(sys.version); assert sys.version_info[:2] == tuple(map(int, '${{ matrix.python }}'.split('.')))"
       - name: Verify source checkout
         run: python -c "from pathlib import Path; assert Path('dev_server.py').is_file(); assert not Path('README.md').exists()"
       - name: Install pinned runtime dependency
@@ -42,11 +57,11 @@ jobs:
       - name: Run local HTTP and reload tests
         run: python -m unittest -v test_dev_server
       - name: Install pinned browser test driver
-        if: matrix.runner == 'ubuntu-24.04'
+        if: matrix.chrome
         run: >-
           python -m pip install --only-binary=:all: playwright==1.62.0
       - name: Verify real Chrome reload on loopback
-        if: matrix.runner == 'ubuntu-24.04'
+        if: matrix.chrome
         run: |
           google-chrome --version
           python test_browser_reload.py
