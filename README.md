@@ -4,7 +4,7 @@ Serve a static project on your computer and reload browser tabs when a watched H
 
 ## Quickstart
 
-Use Python 3.11 or later. In a virtual environment, install the one runtime dependency:
+Use Python 3.11 or later. In a virtual environment, install the one dependency for live reload:
 
 ```sh
 python -m pip install -r requirements.txt
@@ -46,7 +46,7 @@ Editing one existing CSS file refreshes it in place if the page links it directl
 
 ### Static preview without live reload
 
-Use `--no-reload` to serve the original page bytes without injecting a script, starting the watcher, or opening a WebSocket listener. Only the HTTP port is used in this mode; `--reload-port`, `--watch-extension` and `--watch-interval` have no effect.
+Use `--no-reload` to serve the original page bytes without injecting a script, starting the watcher, or opening a WebSocket listener. Static mode works with the Python standard library alone. Only the HTTP port is used in this mode; `--reload-port`, `--watch-extension` and `--watch-interval` have no effect.
 
 ## Tests
 
