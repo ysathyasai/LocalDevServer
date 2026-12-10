@@ -195,6 +195,35 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 status, _, body = await asyncio.to_thread(request, port, "GET", "/fixture.mjs")
                 self.assertEqual((status, body), (200, b"export const message = 'after';"))
 
+    async def test_uppercase_html_files_load_client_and_reload_on_edit(self):
+        page_bytes = b"<!doctype html><main>Uppercase suffix fixture</main>"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = [root / name for name in ("REPORT.HTML", "notes.HtM")]
+            for path in files:
+                path.write_bytes(page_bytes)
+            async with running_server(root, http_port=0, reload_port=0, interval=0.02) as (http, reload):
+                async with connect(f"ws://{HOST}:{reload}") as client:
+                    for path in files:
+                        with self.subTest(name=path.name):
+                            url = f"/{path.name}?preview=1"
+                            status, headers, body = await asyncio.to_thread(request, http, "GET", url)
+                            self.assertEqual(status, 200)
+                            self.assertTrue(body.startswith(page_bytes))
+                            self.assertIn(f'src="{reload_script_url(reload)}"'.encode(), body)
+                            content_type = next(value for key, value in headers.items()
+                                                if key.lower() == "content-type")
+                            self.assertEqual(content_type, "text/html")
+                            status, head, empty = await asyncio.to_thread(request, http, "HEAD", url)
+                            self.assertEqual((status, head["Content-Length"], empty),
+                                             (200, str(len(body)), b""))
+                            rewrite(path, "<!doctype html><main>Edited fixture</main>")
+                            self.assertEqual(await asyncio.wait_for(client.recv(), 3), "reload")
+            async with running_server(root, http_port=0, reload_enabled=False) as (http, _):
+                for path in files:
+                    status, _, body = await asyncio.to_thread(request, http, "GET", f"/{path.name}")
+                    self.assertEqual((status, body), (200, path.read_bytes()))
+
     async def test_htm_entry_loads_reload_script_and_reloads_on_edit(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

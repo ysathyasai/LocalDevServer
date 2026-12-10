@@ -54,7 +54,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return super().send_head()
             path = next((os.path.join(path, name) for name in ("index.html", "index.htm")
                          if os.path.isfile(os.path.join(path, name))), path)
-        if os.path.splitext(path)[1] not in HTML_EXTENSIONS:
+        if os.path.splitext(path)[1].lower() not in HTML_EXTENSIONS:
             return super().send_head()
         try:
             with open(path, "rb") as source:
@@ -64,7 +64,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return None
 
         content += f'\n<script src="{reload_script_url(self.reload_port)}"></script>\n'.encode("ascii")
-        return self.send_bytes(content, self.guess_type(path))
+        return self.send_bytes(content, "text/html")
 
     def reload_client(self):
         return f"""
