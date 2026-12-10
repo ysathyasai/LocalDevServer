@@ -1,138 +1,122 @@
-import http.server
-import socketserver
-import threading
-import os
-import time
-import sys
-import mimetypes
-from http import HTTPStatus
-import websocket
+"""Serve a local project folder and reload browser tabs when watched files change."""
 import asyncio
-import websockets
+from contextlib import asynccontextmanager
+from functools import partial
+from http import HTTPStatus
+import http.server
+import io
+import os
+import threading
 
+from websockets.asyncio.server import broadcast, serve
+
+
+HOST = "127.0.0.1"
 PORT = 8000
-WATCHED_EXTENSIONS = {'.html', '.css', '.js'}
+RELOAD_PORT = 8765
+WATCHED_EXTENSIONS = {".html", ".css", ".js"}
 
-# Simple HTTP Handler to serve files from cwd
+
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args, reload_port=RELOAD_PORT, **kwargs):
+        self.reload_port = reload_port
+        super().__init__(*args, **kwargs)
+
     def end_headers(self):
-        # Disable cache for dev
-        self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
-        self.send_header('Pragma', 'no-cache')
-        self.send_header('Expires', '0')
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         super().end_headers()
 
     def send_head(self):
         path = self.translate_path(self.path)
         if os.path.isdir(path):
-            for index in ["index.html", "index.htm"]:
-                index_path = os.path.join(path, index)
-                if os.path.exists(index_path):
-                    path = index_path
-                    break
-            else:
-                return self.list_directory(path)
-        ctype = self.guess_type(path)
-
+            path = next((os.path.join(path, name) for name in ("index.html", "index.htm")
+                         if os.path.isfile(os.path.join(path, name))), path)
+        if not path.endswith(".html"):
+            return super().send_head()
         try:
-            f = open(path, 'rb')
+            with open(path, "rb") as source:
+                content = source.read()
         except OSError:
             self.send_error(HTTPStatus.NOT_FOUND, "File not found")
             return None
 
-        # For html files, inject websocket reload script
-        if path.endswith(".html"):
-            content = f.read().decode('utf-8')
-            f.close()
-            content += """
+        content += f"""
 <script>
-(() => {
-    let ws = new WebSocket('ws://localhost:8765');
-    ws.onmessage = (msg) => {
-        if(msg.data === 'reload') location.reload();
-    };
-})();
+(() => {{
+    const ws = new WebSocket('ws://{HOST}:{self.reload_port}');
+    ws.onmessage = (event) => {{
+        if (event.data === 'reload') location.reload();
+    }};
+}})();
 </script>
-"""
-            encoded = content.encode('utf-8')
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-type", ctype)
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            return io.BytesIO(encoded)
-        else:
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-type", ctype)
-            fs = os.fstat(f.fileno())
-            self.send_header("Content-Length", str(fs[6]))
-            self.end_headers()
-            return f
+""".encode("ascii")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-type", self.guess_type(path))
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        return io.BytesIO(content)
 
 
-def watch_files(on_change):
-    files_mtimes = {}
+def watched_mtimes(directory):
+    result = {}
+    for root, _, files in os.walk(directory):
+        for file in files:
+            if os.path.splitext(file)[1] in WATCHED_EXTENSIONS:
+                path = os.path.join(root, file)
+                try:
+                    result[path] = os.stat(path).st_mtime_ns
+                except FileNotFoundError:
+                    continue
+    return result
+
+
+async def watch_files(directory, previous, on_change, interval):
     while True:
-        changed = False
-        for root, _, files in os.walk('.'):
-            for file in files:
-                if os.path.splitext(file)[1] in WATCHED_EXTENSIONS:
-                    path = os.path.join(root, file)
-                    try:
-                        mtime = os.path.getmtime(path)
-                    except FileNotFoundError:
-                        continue
-                    if path not in files_mtimes:
-                        files_mtimes[path] = mtime
-                    elif files_mtimes[path] != mtime:
-                        files_mtimes[path] = mtime
-                        changed = True
-        if changed:
+        await asyncio.sleep(interval)
+        current = await asyncio.to_thread(watched_mtimes, directory)
+        if any(path in previous and previous[path] != stamp for path, stamp in current.items()):
             on_change()
-        time.sleep(1)
+        previous = current
 
 
-connected_clients = set()
+async def welcome_reload_client(connection):
+    await connection.wait_closed()
 
-async def ws_handler(websocket):
-    connected_clients.add(websocket)
-    try:
-        async for _ in websocket:
-            pass
-    finally:
-        connected_clients.remove(websocket)
 
-def notify_reload():
-    print("[*] Change detected, notifying clients...")
-    loop = asyncio.get_event_loop()
-    if connected_clients:
-        tasks = [client.send('reload') for client in connected_clients]
-        loop.run_until_complete(asyncio.wait(tasks))
+@asynccontextmanager
+async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, interval=1.0):
+    initial = await asyncio.to_thread(watched_mtimes, directory)
+    async with serve(welcome_reload_client, HOST, reload_port) as socket_server:
+        actual_reload_port = socket_server.sockets[0].getsockname()[1]
+        handler = partial(Handler, directory=directory, reload_port=actual_reload_port)
+        with http.server.ThreadingHTTPServer((HOST, http_port), handler) as httpd:
+            thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.1})
+            thread.start()
+            watcher = asyncio.create_task(watch_files(
+                directory, initial, lambda: broadcast(socket_server.connections, "reload"), interval,
+            ))
+            try:
+                yield httpd.server_port, actual_reload_port
+            finally:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+                await asyncio.to_thread(httpd.shutdown)
+                thread.join()
+
+
+async def run():
+    async with running_server(os.getcwd()) as (port, _):
+        print(f"Serving at http://{HOST}:{port}", flush=True)
+        await asyncio.Future()
 
 
 def main():
-    import io
-
-    # HTTP server
-    handler = Handler
-    with socketserver.TCPServer(("", PORT), handler) as httpd:
-        print(f"Serving at http://localhost:{PORT}")
-
-        # Websocket server for hot reload
-        start_server = websockets.serve(ws_handler, "localhost", 8765)
-
-        loop = asyncio.get_event_loop()
-
-        # Start websocket server in background
-        loop.run_until_complete(start_server)
-
-        # Start file watcher in separate thread
-        watcher_thread = threading.Thread(target=watch_files, args=(notify_reload,), daemon=True)
-        watcher_thread.start()
-
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            print("\nServer stopped.")
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        print("\nServer stopped.")
 
 
 if __name__ == "__main__":
