@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from websockets.asyncio.client import connect
 
@@ -35,7 +36,7 @@ SCRIPT = Path(__file__).with_name("dev_server.py").resolve()
 
 
 @asynccontextmanager
-async def run_preview(root, cwd, *options):
+async def run_preview(root, cwd, *options, expect_reload=True):
     process = await asyncio.create_subprocess_exec(
         sys.executable, str(SCRIPT), "--directory", str(root), "--port", "0", "--reload-port", "0", *options,
         cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -44,9 +45,10 @@ async def run_preview(root, cwd, *options):
         http = (await asyncio.wait_for(process.stdout.readline(), 5)).decode().strip()
         reload = (await asyncio.wait_for(process.stdout.readline(), 5)).decode().strip()
         http_prefix, ws_prefix = f"Serving at http://{HOST}:", f"Reload at ws://{HOST}:"
-        if not http.startswith(http_prefix) or not reload.startswith(ws_prefix):
+        if not http.startswith(http_prefix) or not (reload.startswith(ws_prefix) if expect_reload
+                                                     else reload == "Reload disabled."):
             raise AssertionError(f"Unexpected CLI startup output: {http!r}, {reload!r}")
-        yield int(http[len(http_prefix):]), int(reload[len(ws_prefix):])
+        yield int(http[len(http_prefix):]), int(reload[len(ws_prefix):]) if expect_reload else None
     finally:
         if process.returncode is None:
             process.terminate()
@@ -392,6 +394,32 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
                     status, _, data = await asyncio.to_thread(request, port, "GET", "/fixture.mjs")
                     self.assertEqual((status, data), (200, content))
+
+    async def test_static_preview_serves_original_bytes_and_skips_reload_work(self):
+        with TemporaryDirectory() as directory, socket.socket() as reserved:
+            root = Path(directory)
+            page = "<main>తెలుగు static</main>\r\n".encode()
+            (root / "index.html").write_bytes(page)
+            reserved.bind((HOST, 0))
+            reserved.listen()
+            occupied = reserved.getsockname()[1]
+            async with run_preview(root, root, "--no-reload", "--reload-port", str(occupied),
+                                   expect_reload=False) as (http, ws):
+                self.assertIsNone(ws)
+                status, headers, body = await asyncio.to_thread(request, http, "GET", "/")
+                self.assertEqual((status, body), (200, page))
+                self.assertEqual(int(headers["Content-Length"]), len(page))
+                head, _, empty = await asyncio.to_thread(request, http, "HEAD", "/")
+                self.assertEqual((head, empty), (200, b""))
+                script_status, _, _ = await asyncio.to_thread(request, http, "GET", reload_script_url(occupied))
+                self.assertEqual(script_status, 404)
+
+            with patch("dev_server.watched_snapshot", side_effect=AssertionError("static mode scanned files")):
+                async with running_server(root, http_port=0, reload_port=occupied,
+                                          reload_enabled=False) as (http, ws):
+                    self.assertIsNone(ws)
+                    _, _, body = await asyncio.to_thread(request, http, "GET", "/")
+                    self.assertEqual(body, page)
 
 
 if __name__ == "__main__":

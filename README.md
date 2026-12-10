@@ -36,6 +36,10 @@ Extensions are case-insensitive, the leading dot is optional, and these options 
 
 The reload client is a same-origin JavaScript resource. LocalDevServer reserves its exact `/__localdevserver__/reload.js?port=...` URL, without writing it to disk. If the page has a Content Security Policy, the browser still enforces it, including any restrictions on WebSocket connections.
 
+### Static preview without live reload
+
+Use `--no-reload` to serve the original page bytes without injecting a script, starting the watcher, or opening a WebSocket listener. Only the HTTP port is used in this mode; `--reload-port` and `--watch-extension` have no effect.
+
 ## Tests
 
 From the repository, run `python -m unittest -v`. The test uses temporary files, real loopback HTTP and WebSocket connections, and automatically assigned ports. With Node.js installed, it also checks the JavaScript sent by the server using simulated socket and timer events.

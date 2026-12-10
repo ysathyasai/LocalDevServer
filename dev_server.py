@@ -41,6 +41,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def send_head(self):
+        if self.reload_port is None:
+            return super().send_head()
+
         if self.path == reload_script_url(self.reload_port):
             return self.send_bytes(self.reload_client(), "text/javascript")
 
@@ -151,25 +154,38 @@ async def welcome_reload_client(connection):
 
 
 @asynccontextmanager
+async def running_http(directory, http_port, reload_port):
+    handler = partial(Handler, directory=directory, reload_port=reload_port)
+    with http.server.ThreadingHTTPServer((HOST, http_port), handler) as httpd:
+        thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.1})
+        thread.start()
+        try:
+            yield httpd.server_port
+        finally:
+            await asyncio.to_thread(httpd.shutdown)
+            thread.join()
+
+
+@asynccontextmanager
 async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, interval=1.0,
-                         extensions=WATCHED_EXTENSIONS):
+                         extensions=WATCHED_EXTENSIONS, reload_enabled=True):
+    if not reload_enabled:
+        async with running_http(directory, http_port, None) as actual_http_port:
+            yield actual_http_port, None
+        return
+
     initial = await asyncio.to_thread(watched_snapshot, directory, extensions)
     async with serve(welcome_reload_client, HOST, reload_port) as socket_server:
         actual_reload_port = socket_server.sockets[0].getsockname()[1]
-        handler = partial(Handler, directory=directory, reload_port=actual_reload_port)
-        with http.server.ThreadingHTTPServer((HOST, http_port), handler) as httpd:
-            thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.1})
-            thread.start()
+        async with running_http(directory, http_port, actual_reload_port) as actual_http_port:
             watcher = asyncio.create_task(watch_files(
                 directory, initial, lambda: broadcast(socket_server.connections, "reload"), interval, extensions,
             ))
             try:
-                yield httpd.server_port, actual_reload_port
+                yield actual_http_port, actual_reload_port
             finally:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
-                await asyncio.to_thread(httpd.shutdown)
-                thread.join()
 
 
 def port_number(value):
@@ -189,11 +205,14 @@ def watch_extension(value):
     return "." + suffix
 
 
-async def run(directory, http_port, reload_port, extensions):
+async def run(directory, http_port, reload_port, extensions, reload_enabled):
     async with running_server(directory, http_port=http_port, reload_port=reload_port,
-                              extensions=extensions) as (http, reload):
+                              extensions=extensions, reload_enabled=reload_enabled) as (http, reload):
         print(f"Serving at http://{HOST}:{http}", flush=True)
-        print(f"Reload at ws://{HOST}:{reload}", flush=True)
+        if reload is None:
+            print("Reload disabled.", flush=True)
+        else:
+            print(f"Reload at ws://{HOST}:{reload}", flush=True)
         await asyncio.Future()
 
 
@@ -207,12 +226,14 @@ def main(argv=None):
                         help=f"WebSocket reload port (default: {RELOAD_PORT}; 0 chooses a free port)")
     parser.add_argument("--watch-extension", action="append", default=[], type=watch_extension,
                         help="also watch the given file suffix (repeatable)")
+    parser.add_argument("--no-reload", action="store_true",
+                        help="serve original files without a reload script or WebSocket port")
     args = parser.parse_args(argv)
     if not args.directory.is_dir():
         parser.error("--directory must name an existing directory")
     try:
         asyncio.run(run(args.directory.resolve(), args.port, args.reload_port,
-                        WATCHED_EXTENSIONS | set(args.watch_extension)))
+                        WATCHED_EXTENSIONS | set(args.watch_extension), not args.no_reload))
     except KeyboardInterrupt:
         print("\nServer stopped.")
     except OSError as exc:
