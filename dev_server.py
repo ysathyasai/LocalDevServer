@@ -76,7 +76,7 @@ async def watch_files(directory, previous, on_change, interval):
     while True:
         await asyncio.sleep(interval)
         current = await asyncio.to_thread(watched_mtimes, directory)
-        if any(path in previous and previous[path] != stamp for path, stamp in current.items()):
+        if current != previous:
             on_change()
         previous = current
 

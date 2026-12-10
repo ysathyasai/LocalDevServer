@@ -1,6 +1,6 @@
 # LocalDevServer
 
-Serve a static project on your computer and reload browser tabs when an existing HTML, CSS or JavaScript file changes. The server listens only on loopback. It is for local development, not public hosting.
+Serve a static project on your computer and reload browser tabs when a watched HTML, CSS or JavaScript file is created, edited or removed. The server listens only on loopback. It is for local development, not public hosting.
 
 ## Quickstart
 
@@ -16,7 +16,7 @@ Run the script **from the folder you want to serve**:
 python /path/to/LocalDevServer/dev_server.py
 ```
 
-Open http://127.0.0.1:8000 and edit one of your existing project files. The browser reload connection uses port 8765. Stop the server with Ctrl+C. The server does not modify any project files.
+Open http://127.0.0.1:8000 and create, edit or remove a watched project file. The browser reload connection uses port 8765. Stop the server with Ctrl+C. The server does not modify any project files.
 
 ## Tests
 
