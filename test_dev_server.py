@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from http.client import HTTPConnection
 import os
 import shutil
@@ -126,6 +126,48 @@ assert.equal(timers.size, 0);
 
 
 class LocalServerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_html_head_does_not_read_or_build_the_payload(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "index.html"
+            content = "<main>తెలుగు local fixture</main>".encode() * 8192
+            page.write_bytes(content)
+            reads = []
+
+            class TrackedFile:
+                def __init__(self, source):
+                    self.source = source
+
+                def fileno(self):
+                    return self.source.fileno()
+
+                def read(self, *args):
+                    data = self.source.read(*args)
+                    reads.append(len(data))
+                    return data
+
+            @contextmanager
+            def tracked_open(path, mode):
+                self.assertEqual((Path(path), mode), (page, "rb"))
+                with open(path, mode) as source:
+                    yield TrackedFile(source)
+
+            async with running_server(root, http_port=0, reload_port=0) as (http, ws):
+                with patch("dev_server.open", new=tracked_open, create=True):
+                    head, head_headers, empty = await asyncio.to_thread(request, http, "HEAD", "/")
+                    self.assertEqual((head, empty, reads), (200, b"", []))
+                    status, headers, body = await asyncio.to_thread(request, http, "GET", "/")
+                    self.assertEqual(reads, [len(content)])
+                expected = content + f'\n<script src="{reload_script_url(ws)}"></script>\n'.encode("ascii")
+                self.assertEqual((status, body), (200, expected))
+                for name in ("Content-Length", "Content-type", "Cache-Control"):
+                    self.assertEqual(head_headers[name], headers[name])
+                self.assertEqual(int(head_headers["Content-Length"]), len(expected))
+                for method in ("GET", "HEAD"):
+                    code, _, data = await asyncio.to_thread(request, http, method, "/missing.html")
+                    self.assertEqual(code, 404)
+                    self.assertEqual(not data, method == "HEAD")
+
     async def test_http_head_static_assets_and_two_connected_reload_clients(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
