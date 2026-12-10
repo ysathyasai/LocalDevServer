@@ -1,6 +1,6 @@
 # LocalDevServer
 
-Serve a static project on your computer and reload browser tabs when a watched HTML, CSS or JavaScript file is created, edited or removed. The server listens only on loopback. It is for local development, not public hosting.
+Serve a static project on your computer and reload browser tabs when a watched HTML, CSS or JavaScript file (`.html`, `.css`, `.js`, `.mjs`) is created, edited or removed. The server listens only on loopback. It is for local development, not public hosting.
 
 ## Quickstart
 

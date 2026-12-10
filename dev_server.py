@@ -14,7 +14,7 @@ from websockets.asyncio.server import broadcast, serve
 HOST = "127.0.0.1"
 PORT = 8000
 RELOAD_PORT = 8765
-WATCHED_EXTENSIONS = {".html", ".css", ".js"}
+WATCHED_EXTENSIONS = {".html", ".css", ".js", ".mjs"}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

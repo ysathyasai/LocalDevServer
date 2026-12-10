@@ -81,6 +81,24 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
 
 
+    async def test_module_is_served_and_reloads_when_only_its_contents_change(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            module = root / "fixture.mjs"
+            module.write_text("export const message = 'before';", encoding="utf-8")
+            (root / "index.html").write_text(
+                '<script type="module" src="/fixture.mjs"></script>', encoding="utf-8",
+            )
+            async with running_server(root, http_port=0, reload_port=0, interval=0.02) as (port, ws):
+                status, headers, body = await asyncio.to_thread(request, port, "GET", "/fixture.mjs")
+                self.assertEqual((status, body), (200, b"export const message = 'before';"))
+                self.assertIn(headers["Content-type"].split(";")[0], ("text/javascript", "application/javascript"))
+                async with connect(f"ws://{HOST}:{ws}") as client:
+                    rewrite(module, "export const message = 'after';")
+                    self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
+                status, _, body = await asyncio.to_thread(request, port, "GET", "/fixture.mjs")
+                self.assertEqual((status, body), (200, b"export const message = 'after';"))
+
 
 if __name__ == "__main__":
     unittest.main()
