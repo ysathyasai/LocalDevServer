@@ -19,6 +19,7 @@ PORT = 8000
 RELOAD_PORT = 8765
 HTML_EXTENSIONS = {".html", ".htm"}
 WATCHED_EXTENSIONS = HTML_EXTENSIONS | {".css", ".js", ".mjs"}
+IGNORED_WATCH_DIRECTORIES = {".git", "node_modules", ".venv", "__pycache__"}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -110,7 +111,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 def watched_mtimes(directory):
     result = {}
-    for root, _, files in os.walk(directory):
+    for root, subdirectories, files in os.walk(directory):
+        # Prune tooling trees before os.walk descends into them.
+        subdirectories[:] = [name for name in subdirectories
+                             if name.lower() not in IGNORED_WATCH_DIRECTORIES]
         for file in files:
             if os.path.splitext(file)[1] in WATCHED_EXTENSIONS:
                 path = os.path.join(root, file)

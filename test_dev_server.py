@@ -12,7 +12,7 @@ import unittest
 
 from websockets.asyncio.client import connect
 
-from dev_server import HOST, running_server
+from dev_server import HOST, running_server, watched_mtimes
 
 
 def request(port, method, path):
@@ -292,6 +292,36 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 input=script.decode(), capture_output=True, text=True, timeout=5,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    async def test_watcher_skips_tooling_directories_but_still_serves_assets(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            ignored = []
+            for relative in (".git", "node_modules", "packages/app/node_modules", ".venv", "src/__pycache__"):
+                folder = root / relative / "subdirectory"
+                folder.mkdir(parents=True)
+                file = folder / "fixture.js"
+                file.write_text("const fixture = 1;", encoding="utf-8")
+                ignored.append(file)
+            app = root / "src" / "app.mjs"
+            app.write_text("export const fixture = 1;", encoding="utf-8")
+            near_match = root / "node_modules_demo" / "app.js"
+            near_match.parent.mkdir()
+            near_match.write_text("const projectFile = true;", encoding="utf-8")
+
+            async with running_server(root, http_port=0, reload_port=0, interval=0.02) as (port, ws):
+                async with connect(f"ws://{HOST}:{ws}") as client:
+                    for file in ignored:
+                        rewrite(file, "const fixture = 2;")
+                    with self.assertRaises(TimeoutError):
+                        await asyncio.wait_for(client.recv(), 0.2)
+                    self.assertEqual(set(watched_mtimes(root)), {str(app), str(near_match)})
+                    status, _, body = await asyncio.to_thread(
+                        request, port, "GET", "/node_modules/subdirectory/fixture.js",
+                    )
+                    self.assertEqual((status, body), (200, b"const fixture = 2;"))
+                    rewrite(app, "export const fixture = 2;")
+                    self.assertEqual(await asyncio.wait_for(client.recv(), 2), "reload")
 
 
 if __name__ == "__main__":
