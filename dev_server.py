@@ -14,10 +14,13 @@ from websockets.asyncio.server import broadcast, serve
 HOST = "127.0.0.1"
 PORT = 8000
 RELOAD_PORT = 8765
-WATCHED_EXTENSIONS = {".html", ".css", ".js"}
+WATCHED_EXTENSIONS = {".html", ".css", ".js", ".mjs"}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    # System MIME databases disagree about .mjs (e.g. text/plain on Windows).
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".mjs": "text/javascript"}
+
     def __init__(self, *args, reload_port=RELOAD_PORT, **kwargs):
         self.reload_port = reload_port
         super().__init__(*args, **kwargs)
