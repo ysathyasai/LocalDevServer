@@ -62,6 +62,25 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                     connection.settimeout(1)
                     self.assertNotEqual(connection.connect_ex((HOST, port)), 0)
 
+    async def test_reloads_on_watched_file_creation_and_deletion(self):
+        for operation in ("create", "delete"):
+            with self.subTest(operation=operation), TemporaryDirectory() as directory:
+                root = Path(directory)
+                asset = root / "fixture.js"
+                if operation == "delete":
+                    asset.write_text("const existing = true;", encoding="utf-8")
+                async with running_server(root, http_port=0, reload_port=0, interval=0.02) as (_, port):
+                    async with connect(f"ws://{HOST}:{port}") as client:
+                        (root / "ignored.txt").write_text("not watched", encoding="utf-8")
+                        with self.assertRaises(TimeoutError):
+                            await asyncio.wait_for(client.recv(), 0.15)
+                        if operation == "create":
+                            asset.write_text("const added = true;", encoding="utf-8")
+                        else:
+                            asset.unlink()
+                        self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
+
+
 
 if __name__ == "__main__":
     unittest.main()
