@@ -148,7 +148,7 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                     async with connect(url) as second:
                         rewrite(stylesheet, "main { color: blue; }")
                         received = await asyncio.wait_for(asyncio.gather(first.recv(), second.recv()), 3)
-                        self.assertEqual(received, ["reload", "reload"])
+                        self.assertEqual(received, ["css:/site.css", "css:/site.css"])
                     rewrite(page, "<main>changed</main>")
                     self.assertEqual(await asyncio.wait_for(first.recv(), 3), "reload")
 

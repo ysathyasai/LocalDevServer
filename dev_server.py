@@ -9,7 +9,7 @@ import io
 import os
 from pathlib import Path
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from websockets.asyncio.server import broadcast, serve
 
@@ -75,6 +75,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     let socket = null;
     let timer = null;
     let active = true;
+    let updatingStyle = false;
+
+    function refreshStylesheet(path) {{
+        const links = [...document.querySelectorAll('link[rel~="stylesheet"][href]')].filter(link => {{
+            const url = new URL(link.href);
+            return !link.disabled && !link.integrity && url.origin === location.origin && url.pathname === path;
+        }});
+        if (links.length !== 1 || updatingStyle) {{
+            location.reload();
+            return;
+        }}
+        updatingStyle = true;
+        const previous = links[0];
+        const next = previous.cloneNode();
+        const url = new URL(previous.href);
+        url.searchParams.set('__localdev_reload__', Date.now());
+        next.href = url.href;
+        const deadline = setTimeout(() => location.reload(), 4000);
+        next.onload = () => {{
+            clearTimeout(deadline);
+            previous.remove();
+            updatingStyle = false;
+        }};
+        next.onerror = () => {{
+            clearTimeout(deadline);
+            location.reload();
+        }};
+        previous.after(next);
+    }}
 
     function connect() {{
         if (!active || socket !== null) return;
@@ -84,7 +113,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if (current === socket) delay = initialDelay;
         }};
         current.onmessage = (event) => {{
-            if (current === socket && event.data === 'reload') location.reload();
+            if (current !== socket || typeof event.data !== 'string') return;
+            if (event.data === 'reload') location.reload();
+            else if (event.data.startsWith('css:')) refreshStylesheet(event.data.slice(4));
         }};
         current.onclose = () => {{
             if (current !== socket) return;
@@ -146,7 +177,13 @@ async def watch_files(directory, previous, on_change, interval, extensions):
         await asyncio.sleep(interval)
         current = await asyncio.to_thread(watched_snapshot, directory, extensions)
         if current != previous:
-            on_change()
+            message = "reload"
+            if current.keys() == previous.keys():
+                edits = [path for path in current if current[path] != previous[path]]
+                if len(edits) == 1 and os.path.splitext(edits[0])[1].lower() == ".css":
+                    relative = Path(edits[0]).relative_to(directory).as_posix()
+                    message = "css:/" + quote(relative)
+            on_change(message)
         previous = current
 
 
@@ -180,7 +217,7 @@ async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, 
         actual_reload_port = socket_server.sockets[0].getsockname()[1]
         async with running_http(directory, http_port, actual_reload_port) as actual_http_port:
             watcher = asyncio.create_task(watch_files(
-                directory, initial, lambda: broadcast(socket_server.connections, "reload"), interval, extensions,
+                directory, initial, lambda message: broadcast(socket_server.connections, message), interval, extensions,
             ))
             try:
                 yield actual_http_port, actual_reload_port

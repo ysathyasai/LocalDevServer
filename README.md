@@ -40,6 +40,10 @@ The reload client is a same-origin JavaScript resource. LocalDevServer reserves 
 
 The watcher scans once per second by default. Use `--watch-interval 0.25` for more frequent scans or `--watch-interval 5` for fewer. The accepted range is 0.1 to 60 seconds. This is the time between scans, not a promise of a particular refresh speed.
 
+### Refresh a stylesheet without losing page state
+
+Editing one existing CSS file refreshes it in place if the page links it directly as a same-origin stylesheet without an integrity attribute. Other changes, missing links, or a failed stylesheet refresh still reload the page.
+
 ### Static preview without live reload
 
 Use `--no-reload` to serve the original page bytes without injecting a script, starting the watcher, or opening a WebSocket listener. Only the HTTP port is used in this mode; `--reload-port`, `--watch-extension` and `--watch-interval` have no effect.

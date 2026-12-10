@@ -18,6 +18,8 @@ async def check_browser_reload():
         root = Path(directory)
         module = root / "fixture.mjs"
         stylesheet = root / "fixture.css"
+        unlinked = root / "unlinked.css"
+        unlinked.write_text("main { display: block; }", encoding="utf-8")
         module.write_text("document.querySelector('#status').textContent = 'before';", encoding="utf-8")
         stylesheet.write_text("#status { color: rgb(0, 0, 0); }", encoding="utf-8")
         async with running_server(root, http_port=0, reload_port=0, interval=0.05) as (http, ws):
@@ -94,10 +96,20 @@ async def check_browser_reload():
                     await page.wait_for_function(
                         "url => window.localReloadSocketOpen === url", arg=reload_url, timeout=5000,
                     )
+                    await page.evaluate("window.localDevState = 'preserved during CSS refresh'")
                     await asyncio.to_thread(rewrite, stylesheet, "#status { color: rgb(0, 128, 0); }")
                     await expect(status).to_have_css("color", "rgb(0, 128, 0)", timeout=8000)
                     await expect(status).to_have_text("after")
+                    assert await page.evaluate("window.localDevState") == "preserved during CSS refresh"
+                    print("Chrome applied linked CSS without losing in-page state.")
+                    async with page.expect_event(
+                        "framenavigated", lambda frame: frame == page.main_frame, timeout=8000
+                    ):
+                        await asyncio.to_thread(rewrite, unlinked, "main { display: grid; }")
+                    await expect(status).to_have_text("after")
+                    assert await page.evaluate("() => typeof window.localDevState === 'undefined'")
                     assert page.url == origin + "/"
+                    print("Chrome reloaded the document for a stylesheet not linked on the page.")
                     print("Chrome changed rendered text and CSS after local file edits without manual navigation.")
                 finally:
                     await browser.close()
