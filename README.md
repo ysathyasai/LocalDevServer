@@ -16,7 +16,7 @@ Run the script **from the folder you want to serve**:
 python /path/to/LocalDevServer/dev_server.py
 ```
 
-Open http://127.0.0.1:8000 and create, edit or remove a watched project file. The browser reload connection uses port 8765. Stop the server with Ctrl+C. The server does not modify any project files.
+Open http://127.0.0.1:8000 and create, edit or remove a watched project file. The browser reload connection uses port 8765. An open page retries the connection after a server restart if the reload port stays the same. Stop the server with Ctrl+C. The server does not modify any project files.
 
 ### Choose a project or ports
 
@@ -28,6 +28,6 @@ Leave the options out to keep the current directory and ports 8000/8765. Pass `0
 
 ## Tests
 
-From the repository, run `python -m unittest -v`. The test uses temporary files, real loopback HTTP and WebSocket connections, and automatically assigned ports.
+From the repository, run `python -m unittest -v`. The test uses temporary files, real loopback HTTP and WebSocket connections, and automatically assigned ports. With Node.js installed, it also checks the JavaScript sent by the server using simulated socket and timer events.
 
 MIT licensed. Original project by Adithya.
