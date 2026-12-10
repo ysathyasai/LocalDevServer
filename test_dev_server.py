@@ -99,6 +99,32 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 status, _, body = await asyncio.to_thread(request, port, "GET", "/fixture.mjs")
                 self.assertEqual((status, body), (200, b"export const message = 'after';"))
 
+    async def test_htm_entry_loads_reload_script_and_reloads_on_edit(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "index.htm"
+            original = b"<main>synthetic .htm page</main>"
+            page.write_bytes(original)
+            (root / "nested").mkdir()
+            (root / "nested" / "index.htm").write_bytes(original)
+            async with running_server(root, http_port=0, reload_port=0, interval=0.02) as (port, ws):
+                address = f"ws://{HOST}:{ws}".encode()
+                for path in ("/", "/index.htm", "/nested/"):
+                    with self.subTest(path=path):
+                        status, headers, body = await asyncio.to_thread(request, port, "GET", path)
+                        head_status, head, empty = await asyncio.to_thread(request, port, "HEAD", path)
+                        self.assertEqual((status, head_status, empty), (200, 200, b""))
+                        self.assertEqual(int(headers["Content-Length"]), len(body))
+                        self.assertEqual(head["Content-Length"], headers["Content-Length"])
+                        self.assertTrue(body.startswith(original))
+                        self.assertEqual(body.count(address), 1)
+                status, headers, _ = await asyncio.to_thread(request, port, "GET", "/nested?view=demo")
+                self.assertEqual((status, headers["Location"]), (301, "/nested/?view=demo"))
+                self.assertEqual(page.read_bytes(), original)
+                async with connect(f"ws://{HOST}:{ws}") as client:
+                    rewrite(page, "<main>changed .htm</main>")
+                    self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
+
 
 if __name__ == "__main__":
     unittest.main()

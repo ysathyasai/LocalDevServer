@@ -7,6 +7,7 @@ import http.server
 import io
 import os
 import threading
+from urllib.parse import urlsplit
 
 from websockets.asyncio.server import broadcast, serve
 
@@ -14,7 +15,8 @@ from websockets.asyncio.server import broadcast, serve
 HOST = "127.0.0.1"
 PORT = 8000
 RELOAD_PORT = 8765
-WATCHED_EXTENSIONS = {".html", ".css", ".js", ".mjs"}
+HTML_EXTENSIONS = {".html", ".htm"}
+WATCHED_EXTENSIONS = HTML_EXTENSIONS | {".css", ".js", ".mjs"}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -34,9 +36,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def send_head(self):
         path = self.translate_path(self.path)
         if os.path.isdir(path):
+            if not urlsplit(self.path).path.endswith("/"):
+                return super().send_head()
             path = next((os.path.join(path, name) for name in ("index.html", "index.htm")
                          if os.path.isfile(os.path.join(path, name))), path)
-        if not path.endswith(".html"):
+        if os.path.splitext(path)[1] not in HTML_EXTENSIONS:
             return super().send_head()
         try:
             with open(path, "rb") as source:
