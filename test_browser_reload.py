@@ -102,9 +102,12 @@ async def check_browser_reload():
                     await expect(status).to_have_text("after")
                     assert await page.evaluate("window.localDevState") == "preserved during CSS refresh"
                     print("Chrome applied linked CSS without losing in-page state.")
-                    await asyncio.to_thread(rewrite, unlinked, "main { display: grid; }")
-                    await page.wait_for_function("typeof window.localDevState === 'undefined'", timeout=8000)
+                    async with page.expect_event(
+                        "framenavigated", lambda frame: frame == page.main_frame, timeout=8000
+                    ):
+                        await asyncio.to_thread(rewrite, unlinked, "main { display: grid; }")
                     await expect(status).to_have_text("after")
+                    assert await page.evaluate("() => typeof window.localDevState === 'undefined'")
                     assert page.url == origin + "/"
                     print("Chrome reloaded the document for a stylesheet not linked on the page.")
                     print("Chrome changed rendered text and CSS after local file edits without manual navigation.")
