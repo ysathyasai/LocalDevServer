@@ -109,7 +109,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return io.BytesIO(content)
 
 
-def watched_mtimes(directory, extensions=WATCHED_EXTENSIONS):
+def watched_snapshot(directory, extensions=WATCHED_EXTENSIONS):
     result = {}
     for root, subdirectories, files in os.walk(directory):
         # Prune tooling trees before os.walk descends into them.
@@ -119,7 +119,8 @@ def watched_mtimes(directory, extensions=WATCHED_EXTENSIONS):
             if os.path.splitext(file)[1].lower() in extensions:
                 path = os.path.join(root, file)
                 try:
-                    result[path] = os.stat(path).st_mtime_ns
+                    state = os.stat(path)
+                    result[path] = (state.st_mtime_ns, state.st_size, state.st_dev, state.st_ino)
                 except FileNotFoundError:
                     continue
     return result
@@ -128,7 +129,7 @@ def watched_mtimes(directory, extensions=WATCHED_EXTENSIONS):
 async def watch_files(directory, previous, on_change, interval, extensions):
     while True:
         await asyncio.sleep(interval)
-        current = await asyncio.to_thread(watched_mtimes, directory, extensions)
+        current = await asyncio.to_thread(watched_snapshot, directory, extensions)
         if current != previous:
             on_change()
         previous = current
@@ -141,7 +142,7 @@ async def welcome_reload_client(connection):
 @asynccontextmanager
 async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, interval=1.0,
                          extensions=WATCHED_EXTENSIONS):
-    initial = await asyncio.to_thread(watched_mtimes, directory, extensions)
+    initial = await asyncio.to_thread(watched_snapshot, directory, extensions)
     async with serve(welcome_reload_client, HOST, reload_port) as socket_server:
         actual_reload_port = socket_server.sockets[0].getsockname()[1]
         handler = partial(Handler, directory=directory, reload_port=actual_reload_port)

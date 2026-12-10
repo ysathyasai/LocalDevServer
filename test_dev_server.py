@@ -12,7 +12,7 @@ import unittest
 
 from websockets.asyncio.client import connect
 
-from dev_server import HOST, running_server, watched_mtimes
+from dev_server import HOST, running_server, watched_snapshot
 
 
 def request(port, method, path):
@@ -320,7 +320,7 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                         rewrite(file, "const fixture = 2;")
                     with self.assertRaises(TimeoutError):
                         await asyncio.wait_for(client.recv(), 0.2)
-                    self.assertEqual(set(watched_mtimes(root)), {str(app), str(near_match)})
+                    self.assertEqual(set(watched_snapshot(root)), {str(app), str(near_match)})
                     status, _, body = await asyncio.to_thread(
                         request, port, "GET", "/node_modules/subdirectory/fixture.js",
                     )
@@ -354,6 +354,35 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(await asyncio.wait_for(custom_client.recv(), 4), "reload")
                             rewrite(custom / "index.html", "<main>changed</main>")
                             self.assertEqual(await asyncio.wait_for(custom_client.recv(), 4), "reload")
+
+    async def test_reloads_after_replacement_with_preserved_mtime(self):
+        original = b"export default 1;"
+        cases = (
+            ("new size", b"export default 123;"),
+            ("same size", b"export default 2;"),
+        )
+        for label, content in cases:
+            with self.subTest(label=label), TemporaryDirectory() as directory:
+                root = Path(directory)
+                module = root / "fixture.mjs"
+                module.write_bytes(original)
+                stamp = module.stat()
+                replacement = root / "replacement.tmp"
+                replacement.write_bytes(content)
+                os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                before = replacement.stat()
+                self.assertEqual(before.st_mtime_ns, stamp.st_mtime_ns)
+                if label == "same size":
+                    self.assertEqual(stamp.st_size, before.st_size)
+                    if not before.st_ino or not stamp.st_ino or before.st_ino == stamp.st_ino:
+                        self.skipTest("stable file identities are unavailable")
+                async with running_server(root, http_port=0, reload_port=0, interval=0.02) as (port, ws):
+                    async with connect(f"ws://{HOST}:{ws}") as client:
+                        os.replace(replacement, module)
+                        self.assertEqual(module.stat().st_mtime_ns, stamp.st_mtime_ns)
+                        self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
+                    status, _, data = await asyncio.to_thread(request, port, "GET", "/fixture.mjs")
+                    self.assertEqual((status, data), (200, content))
 
 
 if __name__ == "__main__":
