@@ -2,8 +2,10 @@ import asyncio
 from contextlib import asynccontextmanager
 from http.client import HTTPConnection
 import os
+import shutil
 from pathlib import Path
 import socket
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -49,6 +51,73 @@ async def run_preview(root, cwd):
         if process.returncode is None:
             process.terminate()
         await asyncio.wait_for(process.communicate(), 5)
+
+
+RELOAD_CLIENT_HARNESS = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const sockets = [];
+const timers = new Map();
+const page = {};
+let refreshes = 0;
+let nextTimer = 0;
+class TestSocket {
+    constructor(url) { this.url = url; sockets.push(this); }
+    close() { this.closed = true; this.emit('close'); }
+    emit(event, value) { this['on' + event]?.(value); }
+}
+vm.runInNewContext(fs.readFileSync(0, 'utf8'), {
+    WebSocket: TestSocket,
+    window: { addEventListener(type, handler) { page[type] = handler; } },
+    location: { reload() { refreshes++; } },
+    setTimeout(callback, delay) {
+        const id = ++nextTimer;
+        timers.set(id, [callback, delay]);
+        return id;
+    },
+    clearTimeout(id) { timers.delete(id); }
+}, { timeout: 1000 });
+function fireTimer(expectedDelay) {
+    assert.equal(timers.size, 1);
+    const [[id, [callback, delay]]] = timers;
+    assert.equal(delay, expectedDelay);
+    timers.delete(id);
+    callback();
+}
+assert.equal(sockets.length, 1);
+const url = sockets[0].url;
+for (const delay of [250, 500, 1000, 2000, 4000, 4000]) {
+    const socket = sockets.at(-1);
+    const count = sockets.length;
+    socket.emit('close');
+    socket.emit('close');
+    fireTimer(delay);
+    assert.equal(sockets.length, count + 1);
+    assert.equal(sockets.at(-1).url, url);
+}
+let socket = sockets.at(-1);
+socket.emit('open');
+socket.emit('message', { data: 'other' });
+assert.equal(refreshes, 0);
+socket.emit('message', { data: 'reload' });
+assert.equal(refreshes, 1);
+socket.emit('close');
+fireTimer(250);
+socket = sockets.at(-1);
+page.pagehide();
+assert.equal(socket.closed, true);
+assert.equal(timers.size, 0);
+const beforeRestore = sockets.length;
+page.pageshow({ persisted: false });
+assert.equal(sockets.length, beforeRestore);
+page.pageshow({ persisted: true });
+assert.equal(sockets.length, beforeRestore + 1);
+sockets.at(-1).emit('close');
+assert.equal(timers.size, 1);
+page.pagehide();
+assert.equal(timers.size, 0);
+"""
 
 
 class LocalServerTests(unittest.IsolatedAsyncioTestCase):
@@ -208,6 +277,21 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
             code, stdout, stderr = await invoke("--directory", missing)
             self.assertEqual((code, stdout), (2, b""))
             self.assertIn(b"existing directory", stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for the injected client test")
+    async def test_injected_client_reconnects_with_bounded_backoff(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "index.html").write_text("<main>reload fixture</main>", encoding="utf-8")
+            async with running_server(root, http_port=0, reload_port=0) as (port, _):
+                status, _, body = await asyncio.to_thread(request, port, "GET", "/")
+                self.assertEqual(status, 200)
+            script = body.split(b"<script>", 1)[1].split(b"</script>", 1)[0]
+            result = await asyncio.to_thread(
+                subprocess.run, ["node", "-e", RELOAD_CLIENT_HARNESS],
+                input=script.decode(), capture_output=True, text=True, timeout=5,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

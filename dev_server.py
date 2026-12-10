@@ -54,10 +54,50 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         content += f"""
 <script>
 (() => {{
-    const ws = new WebSocket('ws://{HOST}:{self.reload_port}');
-    ws.onmessage = (event) => {{
-        if (event.data === 'reload') location.reload();
-    }};
+    const initialDelay = 250;
+    const maxDelay = 4000;
+    let delay = initialDelay;
+    let socket = null;
+    let timer = null;
+    let active = true;
+
+    function connect() {{
+        if (!active || socket !== null) return;
+        const current = new WebSocket('ws://{HOST}:{self.reload_port}');
+        socket = current;
+        current.onopen = () => {{
+            if (current === socket) delay = initialDelay;
+        }};
+        current.onmessage = (event) => {{
+            if (current === socket && event.data === 'reload') location.reload();
+        }};
+        current.onclose = () => {{
+            if (current !== socket) return;
+            socket = null;
+            if (!active || timer !== null) return;
+            timer = setTimeout(() => {{
+                timer = null;
+                connect();
+            }}, delay);
+            delay = Math.min(delay * 2, maxDelay);
+        }};
+    }}
+
+    window.addEventListener('pagehide', () => {{
+        active = false;
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        const current = socket;
+        socket = null;
+        if (current !== null) current.close();
+    }});
+    window.addEventListener('pageshow', (event) => {{
+        if (!event.persisted) return;
+        active = true;
+        delay = initialDelay;
+        connect();
+    }});
+    connect();
 }})();
 </script>
 """.encode("ascii")
