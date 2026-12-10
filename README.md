@@ -1,69 +1,25 @@
-````markdown
-# Lightweight Local Dev Server with Hot Reload ⚡🔥
+# LocalDevServer
 
-> Serve your project folder instantly with auto-refresh on code changes — zero bloat, pure productivity.
+Serve a static project on your computer and reload browser tabs when an existing HTML, CSS or JavaScript file changes. The server listens only on loopback. It is for local development, not public hosting.
 
----
+## Quickstart
 
-## Features 🚀
+Use Python 3.11 or later. In a virtual environment, install the one runtime dependency:
 
-- 📂 Serves files from your current directory  
-- 🔄 Hot reloads browser on `.html`, `.css`, `.js` changes  
-- ⚡ Super lightweight — minimal code, minimal hassle  
-- 🛠️ Zero setup, just run and code  
-- 🔒 No external dependencies except one tiny Python lib (`websockets`)  
-
----
-
-## Quickstart ⚡
-
-1. Clone/download the `dev_server.py` script  
-2. Install required lib:
-
-   ```bash
-   pip install websockets
-````
-
-3. Run the server:
-
-   ```bash
-   python dev_server.py
-   ```
-
-4. Open your browser at:
-
-   ```
-   http://localhost:8000
-   ```
-
-5. Edit your `.html`, `.css`, or `.js` files — browser auto-refreshes instantly
-
----
-
-## How it works 🧠
-
-* Runs an HTTP server serving files in the current directory
-* Injects a tiny WebSocket client script into HTML pages
-* Watches files for changes, notifies browser clients via WebSocket to reload
-
----
-
-## Why use this? 🤔
-
-* No bulky frameworks or dev servers needed
-* Great for quick prototyping or static sites
-* Hot reload keeps your flow unbroken
-* Perfect for developers who love minimalism and speed
-
----
-
-## License 📝
-
-This project is licensed under the **MIT License** — do whatever, just don’t sue me.
-
----
-
-Made with ⚡ by Adithya — powering your dev hustle, one reload at a time.
-
+```sh
+python -m pip install -r requirements.txt
 ```
+
+Run the script **from the folder you want to serve**:
+
+```sh
+python /path/to/LocalDevServer/dev_server.py
 ```
+
+Open http://127.0.0.1:8000 and edit one of your existing project files. The browser reload connection uses port 8765. Stop the server with Ctrl+C. The server does not modify any project files.
+
+## Tests
+
+From the repository, run `python -m unittest -v`. The test uses temporary files, real loopback HTTP and WebSocket connections, and automatically assigned ports.
+
+MIT licensed. Original project by Adithya.
