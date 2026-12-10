@@ -1,8 +1,10 @@
 import asyncio
+from contextlib import asynccontextmanager
 from http.client import HTTPConnection
 import os
 from pathlib import Path
 import socket
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -25,6 +27,28 @@ def rewrite(path, text):
     timestamp = path.stat().st_mtime_ns + 1_000_000_000
     path.write_text(text, encoding="utf-8")
     os.utime(path, ns=(timestamp, timestamp))
+
+
+SCRIPT = Path(__file__).with_name("dev_server.py").resolve()
+
+
+@asynccontextmanager
+async def run_preview(root, cwd):
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, str(SCRIPT), "--directory", str(root), "--port", "0", "--reload-port", "0",
+        cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        http = (await asyncio.wait_for(process.stdout.readline(), 5)).decode().strip()
+        reload = (await asyncio.wait_for(process.stdout.readline(), 5)).decode().strip()
+        http_prefix, ws_prefix = f"Serving at http://{HOST}:", f"Reload at ws://{HOST}:"
+        if not http.startswith(http_prefix) or not reload.startswith(ws_prefix):
+            raise AssertionError(f"Unexpected CLI startup output: {http!r}, {reload!r}")
+        yield int(http[len(http_prefix):]), int(reload[len(ws_prefix):])
+    finally:
+        if process.returncode is None:
+            process.terminate()
+        await asyncio.wait_for(process.communicate(), 5)
 
 
 class LocalServerTests(unittest.IsolatedAsyncioTestCase):
@@ -124,6 +148,66 @@ class LocalServerTests(unittest.IsolatedAsyncioTestCase):
                 async with connect(f"ws://{HOST}:{ws}") as client:
                     rewrite(page, "<main>changed .htm</main>")
                     self.assertEqual(await asyncio.wait_for(client.recv(), 1.5), "reload")
+
+    async def test_cli_can_run_two_independent_projects(self):
+        with TemporaryDirectory() as directory:
+            parent = Path(directory)
+            one, two = parent / "first site", parent / "second site"
+            one.mkdir()
+            two.mkdir()
+            first_page, second_page = one / "index.html", two / "index.html"
+            first_page.write_text("<main>first fixture</main>", encoding="utf-8")
+            second_page.write_text("<main>second fixture</main>", encoding="utf-8")
+            async with run_preview(one, parent) as (first_http, first_ws):
+                async with run_preview(two, parent) as (second_http, second_ws):
+                    self.assertEqual(len({first_http, first_ws, second_http, second_ws}), 4)
+                    for http_port, ws_port, label in ((first_http, first_ws, b"first fixture"),
+                                                       (second_http, second_ws, b"second fixture")):
+                        status, _, body = await asyncio.to_thread(request, http_port, "GET", "/")
+                        self.assertEqual(status, 200)
+                        self.assertIn(label, body)
+                        self.assertIn(f"ws://{HOST}:{ws_port}".encode(), body)
+                    async with connect(f"ws://{HOST}:{first_ws}") as first:
+                        async with connect(f"ws://{HOST}:{second_ws}") as second:
+                            rewrite(first_page, "<main>updated first fixture</main>")
+                            self.assertEqual(await asyncio.wait_for(first.recv(), 4), "reload")
+                            with self.assertRaises(TimeoutError):
+                                await asyncio.wait_for(second.recv(), 0.2)
+
+            for port in (first_http, first_ws, second_http, second_ws):
+                with socket.socket() as connection:
+                    connection.settimeout(1)
+                    self.assertNotEqual(connection.connect_ex((HOST, port)), 0)
+
+    async def test_cli_help_and_validation_do_not_start_listeners(self):
+        async def invoke(*arguments):
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, str(SCRIPT), *arguments,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                stdout, stderr = await asyncio.wait_for(process.communicate(), 5)
+                return process.returncode, stdout, stderr
+            finally:
+                if process.returncode is None:
+                    process.terminate()
+                    await asyncio.wait_for(process.wait(), 5)
+
+        code, stdout, _ = await invoke("--help")
+        self.assertEqual(code, 0)
+        self.assertIn(b"--reload-port", stdout)
+        self.assertNotIn(b"Serving at", stdout)
+        for args, message in ((("--port", "65536"), b"0 to 65535"),
+                              (("--reload-port", "invalid"), b"0 to 65535")):
+            with self.subTest(args=args):
+                code, stdout, stderr = await invoke(*args)
+                self.assertEqual((code, stdout), (2, b""))
+                self.assertIn(message, stderr)
+        with TemporaryDirectory() as directory:
+            missing = str(Path(directory) / "missing")
+            code, stdout, stderr = await invoke("--directory", missing)
+            self.assertEqual((code, stdout), (2, b""))
+            self.assertIn(b"existing directory", stderr)
 
 
 if __name__ == "__main__":

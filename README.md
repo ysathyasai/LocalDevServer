@@ -18,6 +18,14 @@ python /path/to/LocalDevServer/dev_server.py
 
 Open http://127.0.0.1:8000 and create, edit or remove a watched project file. The browser reload connection uses port 8765. Stop the server with Ctrl+C. The server does not modify any project files.
 
+### Choose a project or ports
+
+```sh
+python /path/to/LocalDevServer/dev_server.py --directory "/path/to/my site" --port 8081 --reload-port 8766
+```
+
+Leave the options out to keep the current directory and ports 8000/8765. Pass `0` to either port option to let the OS select an available port, then open the printed HTTP address. Both listeners remain on `127.0.0.1`.
+
 ## Tests
 
 From the repository, run `python -m unittest -v`. The test uses temporary files, real loopback HTTP and WebSocket connections, and automatically assigned ports.

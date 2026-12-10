@@ -1,4 +1,5 @@
 """Serve a local project folder and reload browser tabs when watched files change."""
+import argparse
 import asyncio
 from contextlib import asynccontextmanager
 from functools import partial
@@ -6,6 +7,7 @@ from http import HTTPStatus
 import http.server
 import io
 import os
+from pathlib import Path
 import threading
 from urllib.parse import urlsplit
 
@@ -113,17 +115,40 @@ async def running_server(directory, *, http_port=PORT, reload_port=RELOAD_PORT, 
                 thread.join()
 
 
-async def run():
-    async with running_server(os.getcwd()) as (port, _):
-        print(f"Serving at http://{HOST}:{port}", flush=True)
+def port_number(value):
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("port must be an integer from 0 to 65535") from exc
+    if not 0 <= number <= 65535:
+        raise argparse.ArgumentTypeError("port must be an integer from 0 to 65535")
+    return number
+
+
+async def run(directory, http_port, reload_port):
+    async with running_server(directory, http_port=http_port, reload_port=reload_port) as (http, reload):
+        print(f"Serving at http://{HOST}:{http}", flush=True)
+        print(f"Reload at ws://{HOST}:{reload}", flush=True)
         await asyncio.Future()
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, default=Path.cwd(),
+                        help="project directory to serve (default: current directory)")
+    parser.add_argument("--port", type=port_number, default=PORT,
+                        help=f"HTTP port (default: {PORT}; 0 chooses a free port)")
+    parser.add_argument("--reload-port", type=port_number, default=RELOAD_PORT,
+                        help=f"WebSocket reload port (default: {RELOAD_PORT}; 0 chooses a free port)")
+    args = parser.parse_args(argv)
+    if not args.directory.is_dir():
+        parser.error("--directory must name an existing directory")
     try:
-        asyncio.run(run())
+        asyncio.run(run(args.directory.resolve(), args.port, args.reload_port))
     except KeyboardInterrupt:
         print("\nServer stopped.")
+    except OSError as exc:
+        parser.exit(1, f"Could not start LocalDevServer: {exc}\n")
 
 
 if __name__ == "__main__":
